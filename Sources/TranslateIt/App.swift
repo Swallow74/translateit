@@ -56,6 +56,9 @@ func log(_ s: String) {
     menu.addItem(withTitle: "Traduci ora  (⌃⌥T)", action: #selector(manual), keyEquivalent: "").target = self
     let a = menu.addItem(withTitle: "Auto: a fine frase", action: #selector(toggleAuto), keyEquivalent: "")
     a.target = self; a.state = autoOn ? .on : .off
+    // Casella sempre visibile (vuota se spento): si capisce che è un interruttore, a differenza delle altre voci.
+    a.onStateImage = NSImage(systemSymbolName: "checkmark.square.fill", accessibilityDescription: "attivo")
+    a.offStateImage = NSImage(systemSymbolName: "square", accessibilityDescription: "spento")
     let p = NSMenuItem(title: "Pausa prima di tradurre", action: nil, keyEquivalent: ""), ps = NSMenu()
     for ms in [400, 700, 1200, 2000] {
       let i = ps.addItem(withTitle: "\(ms) ms", action: #selector(setPause(_:)), keyEquivalent: "")
