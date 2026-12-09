@@ -60,6 +60,17 @@ enum Sentence {
     return (l.rawValue, r.languageHypotheses(withMaximum: 1)[l] ?? 0)
   }
 
+  /// Caret dopo aver sostituito `range` con testo lungo `newLength`; nil = non sostituire.
+  /// In auto il caret dentro il range significa che l'utente sta editando; con l'hotkey è normale
+  /// (selezione con spazi ai bordi, caret a metà paragrafo) e finisce dopo la traduzione.
+  static func newCaret(_ caret: NSRange, replacing range: NSRange, newLength: Int, manual: Bool) -> NSRange? {
+    let end = range.location + range.length, delta = newLength - range.length
+    if caret == range { return NSRange(location: range.location, length: newLength) }
+    if caret.location >= end { return NSRange(location: caret.location + delta, length: caret.length) }
+    if caret.location + caret.length <= range.location { return caret }
+    return manual ? NSRange(location: range.location + newLength, length: 0) : nil
+  }
+
   static func selfTest() {
     var fail = 0
     func eq<T: Equatable>(_ a: T, _ b: T, _ n: String) { if a != b { fail += 1; print("FAIL \(n): \(a) != \(b)") } }
@@ -77,6 +88,10 @@ enum Sentence {
     eq(r, NSRange(location: 9, length: 12), "range")
     eq(language(of: "Buongiorno, come stai oggi?")?.code, "it", "lingua it")
     eq(language(of: "Good morning, how are you today?")?.code, "en", "lingua en")
+    let sel = NSRange(location: 4, length: 6), core = NSRange(location: 4, length: 5)
+    eq(newCaret(sel, replacing: core, newLength: 8, manual: true), NSRange(location: 12, length: 0), "selezione con spazio")
+    eq(newCaret(NSRange(location: 6, length: 0), replacing: core, newLength: 8, manual: false), nil, "auto: caret dentro")
+    eq(newCaret(NSRange(location: 20, length: 0), replacing: core, newLength: 8, manual: false), NSRange(location: 23, length: 0), "caret dopo")
     print(fail == 0 ? "selftest OK" : "selftest FAIL (\(fail))")
     exit(fail == 0 ? 0 : 1)
   }

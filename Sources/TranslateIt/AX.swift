@@ -52,17 +52,13 @@ enum AX {
   }
 
   /// Sostituisce `range` con `new` se il testo non è cambiato nel frattempo; ripristina il caret.
-  static func replace(in f: Field, range: NSRange, expect: String, with new: String, viaPaste: Bool) async -> Bool {
-    guard let cur = read(), CFEqual(cur.el, f.el) else { return false }
+  /// `manual`: l'hotkey sostituisce anche se caret/selezione toccano il range.
+  static func replace(in f: Field, range: NSRange, expect: String, with new: String, viaPaste: Bool, manual: Bool) async -> Bool {
+    guard let cur = read(), CFEqual(cur.el, f.el) else { log("campo a fuoco cambiato"); return false }
     let ns = cur.value as NSString
-    guard range.location + range.length <= ns.length, ns.substring(with: range) == expect else { return false }
-    let end = range.location + range.length, caret = cur.sel
-    let delta = (new as NSString).length - range.length
-    let newCaret: NSRange
-    if caret == range { newCaret = NSRange(location: range.location, length: (new as NSString).length) }
-    else if caret.location >= end { newCaret = NSRange(location: caret.location + delta, length: caret.length) }
-    else if caret.location + caret.length <= range.location { newCaret = caret }
-    else { return false }  // caret dentro la frase: l'utente sta editando
+    guard range.location + range.length <= ns.length, ns.substring(with: range) == expect else { log("testo cambiato"); return false }
+    guard let newCaret = Sentence.newCaret(cur.sel, replacing: range, newLength: (new as NSString).length, manual: manual)
+    else { log("caret dentro la frase"); return false }
 
     if viaPaste {
       // Editor web (Draft.js, ProseMirror…): l'incolla passa dalla loro pipeline di input; l'AX set può desincronizzarli.

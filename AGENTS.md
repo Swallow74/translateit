@@ -22,7 +22,7 @@ App menu-bar macOS (Swift, SwiftPM, nessun Xcode project) che traduce in-place i
 ## Comportamento
 - **Hotkey**: con AX leggibile traduce la selezione, altrimenti il **paragrafo al caret** (`paragraphRange`), tagliato di spazi/newline ai bordi. Senza AX (ripiego appunti): Cmd+C della selezione, se vuota Cmd+A + Cmd+C → traduce **tutto il campo** (max 5000 caratteri), poi Cmd+V; appunti ripristinati.
 - **Auto mode**: `onKey` tiene gli ultimi 3 caratteri digitati; al pattern parola+terminatore+spazio alza `boundary` e dopo `pauseMs` senza tasti chiama `run(auto:)`, che traduce l'**ultima frase completa** prima del caret (anche se nel frattempo si è ripreso a scrivere). Se si scrivono più frasi senza pause, solo l'ultima viene tradotta. Ignora tasti con Cmd/Ctrl, frecce, backspace tolto dal buffer.
-- **Guardie**: lingua rilevata == lingua target → non fa nulla (evita di ritradurre l'output); confidenza ≥ 0.6 in auto, ≥ 0.3 manuale; campi password ignorati; prima di scrivere si rilegge il campo e si verifica che il testo del range sia invariato, il caret non dentro il range.
+- **Guardie**: lingua rilevata == lingua target → non fa nulla (evita di ritradurre l'output); confidenza ≥ 0.6 in auto, ≥ 0.3 manuale; campi password ignorati; prima di scrivere si rilegge il campo e si verifica che il testo del range sia invariato; il caret dentro il range blocca solo in auto mode (con l'hotkey selezione con spazi ai bordi o caret a metà paragrafo sono normali).
 - **Sostituzione**: Chromium/Electron (`prefersPaste`) → selezione range + verifica applicata (fino a 400 ms) + Cmd+V; app native → `AXSelectedText` set con verifica dopo 120 ms, ripiego incolla. Il caret è ricalcolato (`delta` di lunghezza) e ripristinato.
 
 ## Lezioni tecniche (verificate)

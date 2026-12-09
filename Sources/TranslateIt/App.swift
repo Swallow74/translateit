@@ -170,7 +170,7 @@ func log(_ s: String) {
     do {
       let out = try await tr.translate(text, from: code)
       guard !out.isEmpty, out != text else { return }
-      let ok = await AX.replace(in: f, range: core, expect: text, with: out, viaPaste: AX.prefersPaste(app))
+      let ok = await AX.replace(in: f, range: core, expect: text, with: out, viaPaste: AX.prefersPaste(app), manual: !auto)
       log(ok ? "\(code): \(text.prefix(30)) → \(out.prefix(30))" : "sostituzione fallita")
       if !ok && !auto { NSSound.beep() }
     } catch Translator.Err.notInstalled(let pair) {
