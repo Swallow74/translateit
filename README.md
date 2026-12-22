@@ -25,7 +25,7 @@ A native macOS menu-bar app that translates what you type, in place, in any text
 
 - macOS 26.4+ on Apple Silicon
 - The translation language pair downloaded once in **System Settings → General → Language & Region → Translation Languages**
-- **Accessibility** permission (the app asks on first launch)
+- **Accessibility** permission (the app asks on first launch). On macOS 27 it is called **Device Control and Data Access**, in System Settings → Privacy & Security
 
 ## Install
 

@@ -87,7 +87,11 @@ import ServiceManagement
       i.submenu = m; menu.addItem(i); return m
     }
 
-    if !AX.trusted(prompt: false) { add(L("⚠︎ Concedi Accessibilità…", "⚠︎ Grant Accessibility…"), #selector(askAX), to: menu); menu.addItem(.separator()) }
+    if !AX.trusted(prompt: false) { 
+      // macOS 27 ha rinominato il pannello Privacy → Accessibilità.
+      let pane = if #available(macOS 27, *) { L("Controllo del dispositivo", "Device Control") } else { L("Accessibilità", "Accessibility") }
+      add(L("⚠︎ Concedi ", "⚠︎ Grant ") + pane + "…", #selector(askAX), to: menu); menu.addItem(.separator())
+    }
     if let r = Updater.available { add(L("⬆︎ Aggiorna a \(r.tag)…", "⬆︎ Update to \(r.tag)…"), #selector(offerUpdate), to: menu); menu.addItem(.separator()) }
     if !status.isEmpty { add(status, nil, to: menu); menu.addItem(.separator()) }
 
@@ -125,7 +129,7 @@ import ServiceManagement
   @objc func undoNow() { Task { await undo() } }
   @objc func askAX() {
     _ = AX.trusted(prompt: true)
-    NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility")!)
+    Task { await openSettings("com.apple.settings.PrivacySecurity.extension?Privacy_Accessibility") }
   }
   @objc func toggleAuto() { autoOn.toggle(); resetTyping() }
   @objc func toggleExcluded(_ s: NSMenuItem) {
@@ -202,7 +206,7 @@ import ServiceManagement
              L("Scaricalo in Impostazioni di Sistema → Generali → Lingua e zona → Lingue di traduzione.",
                "Download it in System Settings → General → Language & Region → Translation Languages."),
              buttons: [L("Apri Impostazioni", "Open Settings"), L("Annulla", "Cancel")]) == 0 {
-      NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.Localization-Settings.extension")!)
+      Task { await openSettings("com.apple.Localization-Settings.extension") }
     }
   }
 
