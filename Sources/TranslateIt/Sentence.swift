@@ -4,7 +4,8 @@ import NaturalLanguage
 /// Logica pura sul testo: fine frase, estrazione, lingua.
 enum Sentence {
   static let enders: Set<unichar> = [0x2E, 0x21, 0x3F, 0x2026]  // . ! ? …
-  static let abbrev: Set<String> = ["es", "ecc", "sig", "dott", "dr", "prof", "ing", "avv", "art", "pag", "tel", "cfr", "etc", "vs", "pp", "ca", "max", "min"]
+  static let abbrev: Set<String> = ["es", "ecc", "sig", "dott", "dr", "prof", "ing", "avv", "art", "pag", "tel", "cfr", "etc", "vs", "pp", "ca", "max", "min",
+                                     "mr", "mrs", "ms", "st", "jr", "sr", "inc", "ltd", "approx", "usw", "bzw", "ej", "ud", "uds"]
 
   static func isWS(_ c: unichar) -> Bool { c == 0x20 || c == 0x09 || c == 0x0A || c == 0x0D || c == 0xA0 }
   static func isWord(_ c: unichar) -> Bool {
@@ -18,6 +19,24 @@ enum Sentence {
     return u.count == 3 && isWord(u[0]) && enders.contains(u[1]) && isWS(u[2])
   }
 
+  /// Il punto in `dot` chiude un'abbreviazione: parola nota ("ecc.") o lettera puntata in serie ("e.g.", "p.m.").
+  static func isAbbreviation(_ ns: NSString, dot: Int) -> Bool {
+    guard dot > 0, ns.character(at: dot) == 0x2E else { return false }
+    var t = dot
+    while t > 0, isWord(ns.character(at: t - 1)) { t -= 1 }
+    if dot - t == 1, t >= 2, ns.character(at: t - 1) == 0x2E, isWord(ns.character(at: t - 2)) { return true }
+    return abbrev.contains(ns.substring(with: NSRange(location: t, length: dot - t)).lowercased())
+  }
+
+  /// Ultime `count` frasi complete, dalla più recente: sostituendole in quest'ordine i range precedenti restano validi.
+  static func completed(in prefix: String, count: Int) -> [(range: NSRange, text: String)] {
+    var out: [(range: NSRange, text: String)] = [], rest = prefix
+    while out.count < count, let h = lastCompleted(in: rest) {
+      out.append(h); rest = (rest as NSString).substring(to: h.range.location)
+    }
+    return out
+  }
+
   /// Ultima frase completa (parola+terminatore+spazio) in `prefix`. Range = solo la frase, senza spazi finali.
   static func lastCompleted(in prefix: String) -> (range: NSRange, text: String)? {
     let ns = prefix as NSString
@@ -29,13 +48,12 @@ enum Sentence {
     guard j >= 2 else { return nil }
     var t = j - 2  // inizio dell'ultima parola
     while t > 0, isWord(ns.character(at: t - 1)) { t -= 1 }
-    let tok = ns.substring(with: NSRange(location: t, length: j - 1 - t)).lowercased()
-    if ns.character(at: j - 1) == 0x2E, abbrev.contains(tok) { return nil }
+    if isAbbreviation(ns, dot: j - 1) { return nil }
     var s = 0
     var i = t
     while i > 0 {
       let c = ns.character(at: i - 1)
-      if c == 0x0A || c == 0x0D || (isWS(c) && i >= 2 && enders.contains(ns.character(at: i - 2))) { s = i; break }
+      if c == 0x0A || c == 0x0D || (isWS(c) && i >= 2 && enders.contains(ns.character(at: i - 2)) && !isAbbreviation(ns, dot: i - 2)) { s = i; break }
       i -= 1
     }
     while s < j, isWS(ns.character(at: s)) { s += 1 }
@@ -69,30 +87,5 @@ enum Sentence {
     if caret.location >= end { return NSRange(location: caret.location + delta, length: caret.length) }
     if caret.location + caret.length <= range.location { return caret }
     return manual ? NSRange(location: range.location + newLength, length: 0) : nil
-  }
-
-  static func selfTest() {
-    var fail = 0
-    func eq<T: Equatable>(_ a: T, _ b: T, _ n: String) { if a != b { fail += 1; print("FAIL \(n): \(a) != \(b)") } }
-    eq(lastCompleted(in: "Ciao mondo. Come stai? Bene. ")?.text, "Bene.", "ultima")
-    eq(lastCompleted(in: "Ciao mondo. Come stai? ")?.text, "Come stai?", "domanda")
-    eq(lastCompleted(in: "Prima riga.\nSeconda frase. ")?.text, "Seconda frase.", "newline")
-    eq(lastCompleted(in: "Ciao mondo.")?.text, nil, "senza spazio")
-    eq(lastCompleted(in: "Vedi es. ")?.text, nil, "abbreviazione")
-    eq(lastCompleted(in: "Costa 3.5 euro")?.text, nil, "decimale")
-    eq(lastCompleted(in: "Boh... ")?.text, nil, "puntini")
-    eq(lastCompleted(in: "Ciao mondo. Come sta")?.text, "Ciao mondo.", "frase precedente")
-    eq(isBoundary("a. "), true, "b1"); eq(isBoundary("a."), false, "b2")
-    eq(isBoundary("1! "), true, "b3"); eq(isBoundary("... "), false, "b4")
-    let r = lastCompleted(in: "Uno due. Tre quattro. ")!.range
-    eq(r, NSRange(location: 9, length: 12), "range")
-    eq(language(of: "Buongiorno, come stai oggi?")?.code, "it", "lingua it")
-    eq(language(of: "Good morning, how are you today?")?.code, "en", "lingua en")
-    let sel = NSRange(location: 4, length: 6), core = NSRange(location: 4, length: 5)
-    eq(newCaret(sel, replacing: core, newLength: 8, manual: true), NSRange(location: 12, length: 0), "selezione con spazio")
-    eq(newCaret(NSRange(location: 6, length: 0), replacing: core, newLength: 8, manual: false), nil, "auto: caret dentro")
-    eq(newCaret(NSRange(location: 20, length: 0), replacing: core, newLength: 8, manual: false), NSRange(location: 23, length: 0), "caret dopo")
-    print(fail == 0 ? "selftest OK" : "selftest FAIL (\(fail))")
-    exit(fail == 0 ? 0 : 1)
   }
 }

@@ -2,9 +2,10 @@ import AppKit
 import ApplicationServices
 
 /// Lettura/scrittura del campo di testo a fuoco via Accessibility, con fallback incolla.
-enum AX {
+@MainActor enum AX {
   struct Field { let el: AXUIElement; let value: String; let sel: NSRange }
-  nonisolated(unsafe) static var woken = Set<pid_t>()
+  static var woken = Set<pid_t>()
+  static var unreadable = Set<pid_t>()
 
   static func trusted(prompt: Bool) -> Bool {
     AXIsProcessTrustedWithOptions(["AXTrustedCheckOptionPrompt": prompt] as CFDictionary)
@@ -13,19 +14,43 @@ enum AX {
   static let chromium: Set<String> = [
     "com.google.Chrome", "com.google.Chrome.beta", "com.google.Chrome.canary", "org.chromium.Chromium",
     "com.microsoft.edgemac", "com.brave.Browser", "company.thebrowser.Browser", "com.vivaldi.Vivaldi", "com.operasoftware.Opera",
+    "company.thebrowser.dia", "ai.perplexity.comet", "com.openai.atlas",
   ]
 
   /// Electron (AXManualAccessibility) e Chromium (AXEnhancedUserInterface) costruiscono l'albero AX solo se richiesto.
   /// Ritorna true se è la prima volta: l'albero può impiegare un attimo a comparire.
   @discardableResult
   static func wake(_ app: NSRunningApplication) -> Bool {
-    guard woken.insert(app.processIdentifier).inserted else { return false }
-    let el = AXUIElementCreateApplication(app.processIdentifier)
-    AXUIElementSetAttributeValue(el, "AXManualAccessibility" as CFString, kCFBooleanTrue)
-    if chromium.contains(app.bundleIdentifier ?? "") {
-      AXUIElementSetAttributeValue(el, "AXEnhancedUserInterface" as CFString, kCFBooleanTrue)
-    }
+    // Senza permesso le chiamate falliscono: non segnare l'app come già svegliata.
+    guard trusted(prompt: false), woken.insert(app.processIdentifier).inserted else { return false }
+    setFlags(app, true)
     return true
+  }
+
+  private static func setFlags(_ app: NSRunningApplication, _ on: Bool) {
+    let el = AXUIElementCreateApplication(app.processIdentifier), v = on ? kCFBooleanTrue! : kCFBooleanFalse!
+    AXUIElementSetAttributeValue(el, "AXManualAccessibility" as CFString, v)
+    if chromium.contains(app.bundleIdentifier ?? "") {
+      AXUIElementSetAttributeValue(el, "AXEnhancedUserInterface" as CFString, v)
+    }
+  }
+
+  /// Chromium può spegnere l'accessibilità dopo un periodo di inattività: se il campo non è leggibile
+  /// riaccende i flag e riprova. Se fallisce non riprova più per quel processo (editor che non espongono il campo).
+  static func readWaking(_ app: NSRunningApplication) async -> Field? {
+    if let f = read() { unreadable.remove(app.processIdentifier); return f }
+    guard prefersPaste(app), !focusedIsSecure(app), unreadable.insert(app.processIdentifier).inserted else { return nil }
+    setFlags(app, false); setFlags(app, true)
+    for _ in 0..<8 {
+      try? await Task.sleep(for: .milliseconds(100))
+      if let f = read() { unreadable.remove(app.processIdentifier); return f }
+    }
+    return nil
+  }
+
+  static func focusedIsSecure(_ app: NSRunningApplication) -> Bool {
+    guard let f = copy(AXUIElementCreateApplication(app.processIdentifier), kAXFocusedUIElementAttribute) else { return false }
+    return copy(f as! AXUIElement, kAXSubroleAttribute) as? String == kAXSecureTextFieldSubrole
   }
 
   static func copy(_ el: AXUIElement, _ a: String) -> CFTypeRef? {
@@ -54,6 +79,7 @@ enum AX {
   /// Sostituisce `range` con `new` se il testo non è cambiato nel frattempo; ripristina il caret.
   /// `manual`: l'hotkey sostituisce anche se caret/selezione toccano il range.
   static func replace(in f: Field, range: NSRange, expect: String, with new: String, viaPaste: Bool, manual: Bool) async -> Bool {
+    await waitModifiersReleased()  // prima di selezionare: nel frattempo l'utente può digitare
     guard let cur = read(), CFEqual(cur.el, f.el) else { log("campo a fuoco cambiato"); return false }
     let ns = cur.value as NSString
     guard range.location + range.length <= ns.length, ns.substring(with: range) == expect else { log("testo cambiato"); return false }
@@ -64,14 +90,12 @@ enum AX {
       // Editor web (Draft.js, ProseMirror…): l'incolla passa dalla loro pipeline di input; l'AX set può desincronizzarli.
       guard setRange(cur.el, range) else { log("setRange fallito"); return false }
       var applied = false
-      for _ in 0..<8 {  // l'albero AX di Chrome si aggiorna in ritardo
-        try? await Task.sleep(for: .milliseconds(50))
+      for _ in 0..<40 {  // l'albero AX di Chrome si aggiorna in ritardo
         if read()?.sel == range { applied = true; break }
+        try? await Task.sleep(for: .milliseconds(10))
       }
       guard applied else { log("selezione non applicata"); return false }
-      await paste(new)
-      _ = setRange(cur.el, newCaret)
-      return true
+      return await paste(new, replacing: cur, caret: newCaret)
     }
 
     var ok = setRange(cur.el, range)
@@ -79,9 +103,7 @@ enum AX {
     if ok { try? await Task.sleep(for: .milliseconds(120)); ok = read()?.value != cur.value }
     if !ok {
       guard setRange(cur.el, range) else { return false }
-      await paste(new)
-      try? await Task.sleep(for: .milliseconds(150))
-      ok = read()?.value != cur.value
+      return await paste(new, replacing: cur, caret: newCaret)
     }
     if ok { _ = setRange(cur.el, newCaret) }
     return ok
@@ -118,24 +140,45 @@ enum AX {
     }
   }
 
-  /// Cmd+<tasto> sintetico (A=0, C=8, V=9).
-  static func cmd(_ vk: CGKeyCode) {
-    let src = CGEventSource(stateID: .combinedSessionState)
+  /// Mette `s` negli appunti con i marcatori che dicono ai gestori di appunti di non salvarlo.
+  static func setTransient(_ s: String) {
+    let pb = NSPasteboard.general
+    pb.clearContents()
+    pb.setString(s, forType: .string)
+    for t in ["org.nspasteboard.TransientType", "org.nspasteboard.AutoGeneratedType"] { pb.setData(Data(), forType: .init(t)) }
+  }
+
+  /// Cmd+<tasto> sintetico, secondo il layout di tastiera attivo.
+  static func cmd(_ ch: Character) {
+    let vk = Keyboard.code(ch), src = CGEventSource(stateID: .combinedSessionState)
     for down in [true, false] {
       let e = CGEvent(keyboardEventSource: src, virtualKey: vk, keyDown: down)
-      e?.flags = .maskCommand
+      e?.flags = down ? .maskCommand : []  // con Cmd anche nel rilascio il sistema lo crede ancora premuto
       e?.post(tap: .cghidEventTap)
     }
   }
 
-  static func paste(_ s: String) async {
-    let saved = saveClipboard()
-    let pb = NSPasteboard.general
-    pb.clearContents(); pb.setString(s, forType: .string)
-    await waitModifiersReleased()
-    cmd(9)
-    try? await Task.sleep(for: .milliseconds(250))
+  /// Incolla `s` sulla selezione, rimette il caret appena il campo cambia (chi scrive non se ne accorge),
+  /// poi ripristina gli appunti. false se dopo ~1,5 s il campo è ancora quello di prima.
+  static func paste(_ s: String, replacing old: Field, caret: NSRange) async -> Bool {
+    let saved = saveClipboard(), start = ContinuousClock.now
+    setTransient(s)
+    cmd("v")
+    var changed = false
+    while !changed, start.duration(to: .now) < .milliseconds(1500) {
+      try? await Task.sleep(for: .milliseconds(10))
+      if let v = read()?.value, v != old.value { changed = true }
+    }
+    if changed {
+      for _ in 0..<10 {  // Chrome può rifiutare un caret oltre la lunghezza che crede ancora attuale
+        _ = setRange(old.el, caret)
+        try? await Task.sleep(for: .milliseconds(20))
+        if read()?.sel.location ?? 0 >= caret.location { break }  // oltre: l'utente ha già ripreso a scrivere
+      }
+    } else { log("incolla non applicato") }
+    try? await Task.sleep(until: start + .milliseconds(300), clock: .continuous)
     restoreClipboard(saved)
+    return changed
   }
 
   /// Copia la selezione corrente (Cmd+C); nil se non cambia nulla negli appunti.
@@ -143,7 +186,7 @@ enum AX {
     let pb = NSPasteboard.general
     pb.clearContents()
     let before = pb.changeCount
-    cmd(8)
+    cmd("c")
     for _ in 0..<10 {
       try? await Task.sleep(for: .milliseconds(40))
       if pb.changeCount != before, let s = pb.string(forType: .string), !s.isEmpty { return s }
